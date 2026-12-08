@@ -505,21 +505,6 @@ class QBridgeCalibrationTests(unittest.TestCase):
                 for key, value in pqk.projector.state_dict().items():
                     torch.testing.assert_close(value, fitted["state_dict"]["projector."+key])
 
-    def test_locked_config_generation(self):
-        from scripts.generate_qbridge_configs import generate
-        with tempfile.TemporaryDirectory() as folder:
-            generate(folder)
-            for i in range(11):
-                cfg = json.loads((Path(folder)/("R%d.json" % i)).read_text())
-                normalized = config_from_args(cfg)
-                if i == 0:
-                    self.assertIsNone(normalized)
-                else:
-                    self.assertEqual(normalized["variant"], "R%d" % i)
-            r6 = json.loads((Path(folder)/"R6.json").read_text())["qbridge"]
-            self.assertGreater(r6["lambda_guard"], 0)
-            self.assertEqual(r6["calibration"]["split_seed"], "{seed}")
-
     def test_stratified_three_way_disjoint_split(self):
         labels = np.repeat(np.arange(4), 10)
         split = stratified_split(labels, 73)

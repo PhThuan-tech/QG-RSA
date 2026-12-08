@@ -1,103 +1,102 @@
-# QG-RSA: RSIAT with quantum components and statistics–classifier fusion
+# Statistics-Calibrated Fusion for Exemplar-Free Class-Incremental Learning
 
-This repository extends RSIAT (classical ViT-adapter, representation steering,
-SSCA and classifier alignment) and evaluates several quantum components under
-a measurement protocol of paired replicates, in-run multi-head evaluation and
-pre-registered rules.
+Code, configurations and logs for the ICISN submission *"Statistics-Calibrated
+Fusion for Exemplar-Free Class-Incremental Learning: A Quantum Measurement and
+Its Classical Twin"*.
 
-| Path | Content |
-|---|---|
-| `exps/` | Every experiment: specification, overlays, results and analysis. Start with [`exps/README.md`](exps/README.md), which also fixes the seed convention (1993, 2015, 2026). |
-| `paper/` | LNCS manuscript; `paper/make_figures.py` regenerates the figures from `exps/`. |
-| `QGRSA_EXPERIMENTS.ipynb` | Offline Kaggle notebook for all current rounds (built by `scripts/build_experiments_notebook.py`). |
-| `utils/qsd.py`, `scripts/summarize_qsd*.py` | QSD-CIL heads and statistics–classifier fusion (current direction). |
-| `utils/ca_heads.py`, `utils/quantum_kernel.py`, `utils/qbridge*.py` | Earlier quantum directions (QRF-CA, QKSR, Q-BRIDGE), kept for reproducibility. |
+SCF keeps the classifier trained by RSIAT and, at prediction time, adds a score
+computed from the stored class means and covariances: a ridge classifier or a
+quantum pretty-good measurement (PGM). It needs no extra training.
 
-Current result: a training-free fusion of the CA classifier with a generative
-score from the stored class statistics beats RSIAT on every held-out run
-(`exps/qsd/results/a2/README.md`). The quantum version of that score (a
-pretty-good measurement) does not beat its classical ridge counterpart.
+## Setup
 
-## Installation
-
-The original environment used Ubuntu 20.04, Python 3.10, and CUDA 11.8. Install
-the packages in `requirements.txt`. For an offline notebook runtime, prepare the
-wheels listed in `requirements-colab.txt`.
-
-Expected local datasets include `cifar-100-python`, `imagenet-a`, `imagenet-r`,
-`cub`, `omnibenchmark`, and `vtab`. Dataset paths may also be supplied through
-the `data_root` config key.
-
-## Experiment configurations
-
-Configuration roles and commands are documented in [`exps/README.md`](exps/README.md).
-
-```text
-exps/
-├── rsiat/                 # directly runnable classical baselines (6 datasets)
-├── smoke/                 # short pipeline checks
-├── <experiment>/          # diagnostics, measurement, upper, qksr, qrfca, qsd:
-│   ├── README*.md         #   pre-registered specification
-│   ├── <variant>.json     #   overlays used by QGRSA_EXPERIMENTS.ipynb
-│   └── results/           #   logs, summaries, analysis
-├── qbridge/               # earlier Q-BRIDGE configs (inactive)
-└── archive/               # legacy single runs and old configs
-```
-
-Run a baseline directly:
+Python 3.10+ and a CUDA GPU.
 
 ```bash
-python main.py --config exps/rsiat/cifar224.json
-python main.py --config exps/rsiat/imageneta.json
+pip install -r requirements.txt
 ```
 
-### Earlier direction: Q-BRIDGE (inactive)
+The ViT-B/16 (ImageNet-21K) weights are downloaded by `timm`. To work offline,
+set `"pretrained_path"` in the config to a local state dict.
 
-Train a local Q-BRIDGE task-0 base:
+## Data
+
+Datasets go under `data/datasets/` (or set `"data_root"` in the config).
+
+| Dataset | Folder | Split |
+|---|---|---|
+| CIFAR-100 | `data/datasets/` | standard (downloaded automatically) |
+| ImageNet-R | `data/datasets/imagenet-r/{train,test}/<class>/` | 23,918 / 6,082 ([Kaggle `zaphat206/imagenet-r`](https://www.kaggle.com/datasets/zaphat206/imagenet-r)) |
+| ImageNet-A | `data/datasets/imagenet-a/{train,test}/<class>/` | 80/20 per class, seed 67 |
+| CUB-200 | `data/datasets/cub/{train,test}/<class>/` | official 5,994 / 5,794 |
+
+Build the CUB folders from the raw `CUB_200_2011` release:
 
 ```bash
-python main.py \
-  --config exps/qbridge/sources/cifar224.json \
-  --overlay exps/qbridge/stages/train_base.json
+python -c "from data.data import prepare_cub_split; prepare_cub_split('CUB_200_2011', 'data/datasets/cub')"
 ```
 
-R0-R10 require the exact base checkpoint and, for R6/R7/R8, fitted base-only
-artifacts. Generate complete runtime configs with
-`scripts/generate_qbridge_configs.py`; do not run the overlay JSON files alone.
-See [`docs/QBRIDGE_RUNBOOK.md`](docs/QBRIDGE_RUNBOOK.md) for the staged workflow.
+## Run
 
-For Kaggle with Internet disabled, use `QBRIDGE_Kaggle.ipynb`. The notebook
-accepts a repository ZIP, dataset input, and pretrained ViT tensor.
-
-## Checkpoint and resume
-
-Classical RSIAT saves task-boundary checkpoints under:
-
-```text
-ckpt/<prefix>/<dataset>/<init_cls>_<increment>/seed_<seed>/task_<N>.pkl
-```
-
-Set `"resume": true` to continue from the latest completed task, or provide a
-specific `resume_path`. This restores the network and class statistics but does
-not restore optimizer, scheduler, DataLoader, or full RNG state. Q-BRIDGE
-branches intentionally restart from their paired task-0 base and do not support
-incremental resume.
-
-## Validation
+A run is a base config from `exps/rsiat/` plus an optional overlay.
 
 ```bash
-python -B -m unittest discover -s tests -q
-python scripts/build_experiments_notebook.py QGRSA_EXPERIMENTS.ipynb
-python scripts/package_qbridge_kaggle_repo.py   # dist/QG-RSA_QBRIDGE_Kaggle.zip for Kaggle
+# RSIAT baseline
+python main.py --config exps/rsiat/imagenetr.json
+
+# RSIAT + SCF (linear, ridge and PGM heads evaluated on the same network)
+python main.py --config exps/rsiat/imagenetr.json --overlay exps/scf/scf.json
+
+# Quantum kernels at training time (QKSR) + SCF
+python main.py --config exps/rsiat/imagenetr.json --overlay exps/qscf/qscf_qksr_rep0.json
 ```
 
-Unit tests establish source behavior only. Accuracy and contribution claims
-require completed paired dataset runs with the same base checkpoint, data
-protocol, class order, seeds, and training budget.
+Replace `imagenetr` with `cifar224`, `imageneta` or `cub`. The paper uses seeds
+1993, 2015 and 2026 (`"seed"` in the base config). Logs are written to `logs/`.
 
-## Citation
+In the logs, the paper's methods are the heads `fuse_ridge_stats_b0p25`
+(SCF, ridge) and `fuse_pgm_stats_b0p5` (SCF, PGM).
+
+## Results
+
+Summary tables are in [exps/scf/results/summary.md](exps/scf/results/summary.md)
+(main results) and [exps/qscf/results/summary.md](exps/qscf/results/summary.md)
+(quantum training × SCF). [exps/README.md](exps/README.md) lists every
+experiment with its decision rule and logs.
+
+To summarise your own runs:
+
+```bash
+python -X utf8 scripts/summarize_scf.py --root logs
+```
+
+## Layout
 
 ```text
+main.py, trainer.py   entry point and incremental training loop
+models/, network/     RSIAT learner, ViT-adapter, classifiers
+utils/                quantum kernels (quantum_kernel.py), SCF and PGM (qsd.py)
+data/                 dataset loaders
+exps/                 configs, decision rules, logs and summaries
+scripts/              analysis scripts
+tests/                CPU unit tests
+```
+
+Tests (no GPU or dataset needed):
+
+```bash
+python -m unittest discover -s tests -q
+```
+
+`python scripts/build_experiments_notebook.py QGRSA_EXPERIMENTS.ipynb` builds the
+offline Kaggle notebook used for the paper runs; it also prepares the dataset
+splits.
+
+## Acknowledgement
+
+This code builds on RSIAT, whose implementation is based on PILOT and SSIAT.
+
+```bibtex
 @inproceedings{zhao2026representation,
   title={Representation-Steered Incremental Adapter-Tuning for Class-Incremental Learning with Pre-Trained Models},
   author={Zhao, Jiarui and Huang, Libo and Li, Xiangqi and An, Zhulin and Yang, Chuanguang and Wang, Yu and Diao, Boyu and Xu, Yongjun},
@@ -106,5 +105,3 @@ protocol, class order, seeds, and training budget.
   year={2026}
 }
 ```
-
-The upstream RSIAT implementation is based on PILOT and SSIAT.
